@@ -6,14 +6,12 @@ import Button from "@mui/material/Button";
 import CssBaseline from "@mui/material/CssBaseline";
 import TextField from "@mui/material/TextField";
 
-
 import Box from "@mui/material/Box";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import { createTheme, ThemeProvider } from "@mui/material/styles";
 import { AuthContext } from "../contexts/auth-context";
 import { Snackbar } from "@mui/material";
 import "../style/authentication.css";
-
 
 const defaultTheme = createTheme({
   palette: { mode: 'dark', primary: { main: '#d97500', contrastText: '#17100a' }, secondary: { main: '#d97500' }, background: { default: '#110f18', paper: '#211d29' }, text: { primary: '#eef1f1', secondary: '#a7a3b1' } },
@@ -29,6 +27,7 @@ export default function Authentication() {
   const [message, setMessage] = React.useState("");
 
   const [formState, setFormState] = React.useState(0);
+  const [staySignedIn, setStaySignedIn] = React.useState(false);
   const [open, setOpen] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
 
@@ -46,7 +45,7 @@ export default function Authentication() {
 
     try {
       if (formState === 0) {
-        await handleLogin(username.trim(), password);
+        await handleLogin(username.trim(), password, staySignedIn);
       }
       if (formState === 1) {
         let result = await handleRegister(name.trim(), username.trim(), password);
@@ -60,8 +59,8 @@ export default function Authentication() {
         setError("");
       }
     } catch (err) {
-      let message = err.response?.data?.message || "Cannot reach the server. Check that the backend is running and try again.";
-      setError(message);
+      let msg = err.response?.data?.message || (err.code === 'ECONNABORTED' ? "Server is taking too long to respond. Please try again." : "Cannot reach the server. Check that the backend is running and try again.");
+      setError(msg);
     } finally {
       setSubmitting(false);
     }
@@ -143,7 +142,16 @@ export default function Authentication() {
 
             {error && <p className="error-text" role="alert">{error}</p>}
 
-<p className="session-note">Stay signed in while this tab is open.</p>
+            {formState === 0 && (
+              <label className="session-checkbox">
+                <input
+                  type="checkbox"
+                  checked={staySignedIn}
+                  onChange={(e) => setStaySignedIn(e.target.checked)}
+                />
+                <span>Stay signed in</span>
+              </label>
+            )}
 
             <Button
               fullWidth

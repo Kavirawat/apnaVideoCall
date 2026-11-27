@@ -5,7 +5,7 @@ import server from '../environment';
 import { AuthContext } from './auth-context';
 import { getToken, saveToken } from '../utils/authStorage';
 
-const client = axios.create({ baseURL: `${server}/api/v1/users`, timeout: 15000 });
+const client = axios.create({ baseURL: `${server}/api/v1/users`, timeout: 60000 });
 export const AuthProvider = ({ children }) => {
   const [userData, setUserData] = useState({});
   const router = useNavigate();
@@ -13,9 +13,9 @@ export const AuthProvider = ({ children }) => {
     const response = await client.post('/register', { name, username, password });
     return response.data.message;
   };
-  const handleLogin = async (username, password) => {
+  const handleLogin = async (username, password, remember = false) => {
     const response = await client.post('/login', { username, password });
-    saveToken(response.data.token);
+    saveToken(response.data.token, remember);
     router('/home', { replace: true });
   };
   const getHistoryOfUser = useCallback(async () => {

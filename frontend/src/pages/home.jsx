@@ -32,7 +32,7 @@ export default function HomeComponent() {
     if (pending.current || !title.trim()) return;
     pending.current = true; setBusy('create'); setError(''); setNotice('');
     try {
-      const { data } = await axios.post(`${server}/api/v1/meetings`, { token: getToken(), title: title.trim() }, { timeout: 15000 });
+      const { data } = await axios.post(`${server}/api/v1/meetings`, { token: getToken(), title: title.trim() }, { timeout: 60000 });
       if (data.hostKey) sessionStorage.setItem('meeting-host:' + data.id, data.hostKey);
       setWantSchedule(false);
       setTitle('');
@@ -45,7 +45,7 @@ export default function HomeComponent() {
     if (pending.current) return;
     pending.current = true; setBusy('join'); setError('');
     try {
-      const { data } = await axios.post(`${server}/api/v1/meetings/access`, { code: value.trim(), roomId: id, token: getToken(), hostKey: id ? sessionStorage.getItem('meeting-host:' + id) : undefined }, { timeout: 15000 });
+      const { data } = await axios.post(`${server}/api/v1/meetings/access`, { code: value.trim(), roomId: id, token: getToken(), hostKey: id ? sessionStorage.getItem('meeting-host:' + id) : undefined }, { timeout: 60000 });
       navigate(`/call/${data.id}`, { state: { ticket: data.ticket, code: value.trim().toLowerCase(), title: data.title } });
     } catch (e) { const when = e.response?.data?.scheduledAt; setError(when ? 'This meeting starts on ' + new Date(when).toLocaleString() : e.response?.data?.message || 'Cannot verify the meeting. Please retry.'); }
     finally { pending.current = false; setBusy(''); }
@@ -64,7 +64,7 @@ export default function HomeComponent() {
       token: getToken(),
       hostKey: sessionStorage.getItem('meeting-host:' + created.id),
       code: nextCode,
-    }, { timeout: 15000 })
+    }, { timeout: 60000 })
       .then(({ data }) => { setCreated(data); setCodeDraft(data.code); return data; })
       .catch(err => { setError(err.response?.data?.message || 'Could not update meeting code. Please retry.'); return null; })
       .finally(() => { codePromiseRef.current = null; });
@@ -77,7 +77,7 @@ export default function HomeComponent() {
     if (!latest) return;
     pending.current = true; setBusy('schedule'); setError(''); setNotice('');
     try {
-      const { data } = await axios.patch(server + '/api/v1/meetings/' + latest.id + '/schedule', { token: getToken(), scheduledAt }, { timeout: 15000 });
+      const { data } = await axios.patch(server + '/api/v1/meetings/' + latest.id + '/schedule', { token: getToken(), scheduledAt }, { timeout: 60000 });
       setCodeDraft(data.code);
       setCreated(data); setNotice('Meeting scheduled. You can find it in History.');
     } catch (e) { setError(e.response?.data?.message || 'Could not save the schedule. Please retry.'); }

@@ -1,4 +1,5 @@
 import { Server } from "socket.io";
+import { corsOrigin } from '../config/cors.js';
 import { verifyAdmission, isHostAdmission } from '../services/admission.js';
 import { Room } from '../models/room.model.js';
 import { User } from '../models/users.model.js';
@@ -9,7 +10,7 @@ const rooms = new Map();
 export const isRoomActive = (roomId) => (rooms.get(String(roomId))?.members.size || 0) > 0;
 
 export const connectToSocket = (server) => {
-  const io = new Server(server, { cors: { origin: process.env.FRONTEND_URL?.split(',') || ['http://localhost:5173', 'http://127.0.0.1:5173'], methods: ['GET', 'POST'] } });
+  const io = new Server(server, { cors: { origin: corsOrigin, methods: ['GET', 'POST'] } });
   const members = room => [...(rooms.get(room)?.members.values() || [])];
   io.on('connection', socket => {
     socket.on('join-call', async (room, profile = {}) => {

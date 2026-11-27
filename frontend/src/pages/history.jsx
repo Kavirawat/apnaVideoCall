@@ -22,7 +22,7 @@ export default function History() {
   useEffect(() => {
     if (!token) return;
     const controller = new AbortController();
-    axios.get(`${server}/api/v1/users/get_all_activity`, { params: { token }, signal: controller.signal, timeout: 15000 })
+    axios.get(`${server}/api/v1/users/get_all_activity`, { params: { token }, signal: controller.signal, timeout: 60000 })
       .then(({ data }) => { setCanRetryLoad(false); setMeetings(Array.isArray(data) ? data : []); })
       .catch(e => { if (!controller.signal.aborted) { setCanRetryLoad(true); setError(e.response?.data?.message || 'Could not load history. Please retry.'); } })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -32,7 +32,7 @@ export default function History() {
     if (cancelling) return;
     setCancelling(true); setError('');
     try {
-      await axios.patch(`${server}/api/v1/meetings/${id}/cancel`, { token }, { timeout: 15000 });
+      await axios.patch(`${server}/api/v1/meetings/${id}/cancel`, { token }, { timeout: 60000 });
       setMeetings(previous => previous.map(m => m.roomId === id ? { ...m, status:'cancelled', canCancel:false } : m));
       setConfirmId(null);
     } catch (e) { setCanRetryLoad(false); setError(e.response?.data?.message || 'Cancellation failed. Please retry.'); }
@@ -42,7 +42,7 @@ export default function History() {
     if (deletingId) return;
     setDeletingId(id); setError(''); setCanRetryLoad(false);
     try {
-      await axios.delete(`${server}/api/v1/users/activity/${id}`, { params: { token }, timeout: 15000 });
+      await axios.delete(`${server}/api/v1/users/activity/${id}`, { params: { token }, timeout: 60000 });
       setMeetings(previous => previous.filter(m => m._id !== id));
       if (confirmId === id) setConfirmId(null);
     } catch (e) { setCanRetryLoad(false); setError(e.response?.data?.message || 'Could not delete history entry. Please retry.'); }

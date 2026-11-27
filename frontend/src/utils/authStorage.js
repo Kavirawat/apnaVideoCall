@@ -1,12 +1,9 @@
 export function getToken() {
-  return sessionStorage.getItem('token');
+  return sessionStorage.getItem('token') || localStorage.getItem('token');
 }
 
-// Move an existing remembered login into this tab without logging the user out.
 export function initializeSession() {
-  const previousToken = localStorage.getItem('token');
-  if (previousToken && !getToken()) sessionStorage.setItem('token', previousToken);
-  localStorage.removeItem('token');
+  // Remembered tokens remain in localStorage; tab-only tokens stay in sessionStorage.
 }
 
 export function clearToken() {
@@ -14,7 +11,8 @@ export function clearToken() {
   localStorage.removeItem('token');
 }
 
-export function saveToken(token) {
+export function saveToken(token, remember = false) {
   clearToken();
-  sessionStorage.setItem('token', token);
+  if (remember) localStorage.setItem('token', token);
+  else sessionStorage.setItem('token', token);
 }

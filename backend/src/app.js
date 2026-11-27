@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { connectToSocket } from './controllers/socketManager.js';
 import mongoose from 'mongoose';
 import cors from 'cors';
+import { corsOrigin } from './config/cors.js';
 import userRoutes from './routes/users.routes.js';
 import meetingRoutes from './routes/meetings.routes.js';
 
@@ -19,7 +20,7 @@ server.on('error', error => {
   process.exit(1);
 });
 connectToSocket(server);
-app.use(cors({ origin: process.env.FRONTEND_URL?.split(',') || ['http://localhost:5173', 'http://127.0.0.1:5173'] }));
+app.use(cors({ origin: corsOrigin }));
 app.use(express.json({ limit: '40kb' }));
 app.use(express.urlencoded({ limit: '40kb', extended: true }));
 app.get('/health', (_req, res) => res.json({ status: 'ok', database: mongoose.connection.readyState === 1 ? 'connected' : 'unavailable' }));

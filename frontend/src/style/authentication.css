@@ -44,5 +44,6 @@
 .auth-card { background:var(--app-panel); color:var(--app-text); border:1px solid var(--app-border); border-radius:20px; box-shadow:0 18px 60px #0004; }
 .auth-card .MuiOutlinedInput-root { background:#19171e; }
 .auth-card .MuiOutlinedInput-notchedOutline { border-color:#51465c; }
-.session-note { color:var(--app-muted); }
+.session-checkbox { display:flex; align-items:center; justify-content:flex-start; width:100%; gap:8px; margin-top:14px; font-size:13px; color:var(--app-muted); cursor:pointer; user-select:none; }
+.session-checkbox input { width:16px; height:16px; accent-color:var(--app-accent); cursor:pointer; margin:0; }
 .error-text { color:#ffaaa4; }
