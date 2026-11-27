@@ -1,17 +1,19 @@
 import React from "react";
+import { clearToken, getToken } from "../utils/authStorage";
 import "../App.css";
 import { Link } from "react-router-dom";
 import { useNavigate } from "react-router-dom";
 
-function landingPage() {
+function LandingPage() {
   const router = useNavigate();
+  const signedIn = !!getToken();
 
   return (
     <div className="landingPageContainer">
       <nav>
         <div className="navlogo">
           <h2
-            onclick={() => {
+            onClick={() => {
               router("/");
             }}
           >
@@ -19,28 +21,8 @@ function landingPage() {
           </h2>
         </div>
         <div className="navlist">
-          <p
-            onClick={() => {
-              router("/ad32");
-            }}
-          >
-            Join as Guest
-          </p>
-          <p
-            onClick={() => {
-              router("/auth");
-            }}
-          >
-            Register
-          </p>
-          <div
-            onClick={() => {
-              router("/auth");
-            }}
-            role="button"
-          >
-            <p>Login</p>
-          </div>
+          <Link to="/home">{signedIn ? 'My meetings' : 'Join as Guest'}</Link>
+          {signedIn ? <button onClick={() => { clearToken(); router('/auth'); }}>Logout</button> : <><Link to="/auth">Register</Link><Link to="/auth">Login</Link></>}
         </div>
       </nav>
 
@@ -52,7 +34,7 @@ function landingPage() {
           </h1>
           <p>Cover distance by Apna Video Call</p>
           <div role="button">
-            <Link style={{ color: "black" }} to={"/auth"}>
+            <Link style={{ color: "black" }} to={signedIn ? "/home" : "/auth"}>
               Get Started
             </Link>
           </div>
@@ -65,4 +47,4 @@ function landingPage() {
   );
 }
 
-export default landingPage;
+export default LandingPage;

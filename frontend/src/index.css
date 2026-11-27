@@ -3,3 +3,14 @@
   padding: 0;
   box-sizing: border-box;
 }
+:root {
+  --app-bg: linear-gradient(110deg,#110f18ee,#19131fea),url('/background.png') center / cover fixed;
+  --app-font: 'Segoe UI',Arial,sans-serif;
+  --app-text: #eef1f1;
+  --app-muted: #a7a3b1;
+  --app-panel: #211d29;
+  --app-border: #3d3748;
+  --app-accent: #d97500;
+  --app-accent-text: #ffbd78;
+}
+body { background:#110f18; color:var(--app-text); font-family:var(--app-font); }

@@ -22,3 +22,5 @@
 # *.njsproj
 # *.sln
 # *.sw?
+
+dist/

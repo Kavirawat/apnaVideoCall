@@ -1,19 +1,11 @@
-import { useNavigate } from "react-router-dom";
-import { useEffect } from "react";
+import { Navigate } from 'react-router-dom';
+import { createElement } from 'react';
+import { getToken } from './authStorage';
 
 const withAuth = (WrappedComponent) => {
-  return (props) => {
-    const navigate = useNavigate(); 
-
-    useEffect(() => {
-      const token = localStorage.getItem("token");
-      if (!token) {
-        navigate("/auth"); 
-      }
-    }, [navigate]);
-
-    return <WrappedComponent {...props} />;
-  };
+  function ProtectedComponent(props) {
+    return getToken() ? createElement(WrappedComponent, props) : <Navigate to="/auth" replace />;
+  }
+  return ProtectedComponent;
 };
-
 export default withAuth;

@@ -1,19 +1,25 @@
 import * as React from "react";
+import { Navigate } from "react-router-dom";
+import { getToken } from "../utils/authStorage";
 import Avatar from "@mui/material/Avatar";
 import Button from "@mui/material/Button";
 import CssBaseline from "@mui/material/CssBaseline";
 import TextField from "@mui/material/TextField";
-import FormControlLabel from "@mui/material/FormControlLabel";
-import Checkbox from "@mui/material/Checkbox";
+
+
 import Box from "@mui/material/Box";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import { createTheme, ThemeProvider } from "@mui/material/styles";
-import { AuthContext } from "../contexts/AuthContext";
+import { AuthContext } from "../contexts/auth-context";
 import { Snackbar } from "@mui/material";
 import "../style/authentication.css";
 
 
-const defaultTheme = createTheme();
+const defaultTheme = createTheme({
+  palette: { mode: 'dark', primary: { main: '#d97500', contrastText: '#17100a' }, secondary: { main: '#d97500' }, background: { default: '#110f18', paper: '#211d29' }, text: { primary: '#eef1f1', secondary: '#a7a3b1' } },
+  typography: { fontFamily: "'Segoe UI',Arial,sans-serif" },
+  shape: { borderRadius: 10 },
+});
 
 export default function Authentication() {
   const [username, setUsername] = React.useState("");
@@ -24,22 +30,26 @@ export default function Authentication() {
 
   const [formState, setFormState] = React.useState(0);
   const [open, setOpen] = React.useState(false);
-  const [rememberMe, setRememberMe] = React.useState(false);
+  const [submitting, setSubmitting] = React.useState(false);
 
   const { handleRegister, handleLogin } = React.useContext(AuthContext);
 
-  let handleAuth = async () => {
-    if (!rememberMe) {
-      setError("Something went wrong! Please check the box to proceed.");
-      return; // Login process ko yahin rok dega
+  let handleAuth = async (event) => {
+    event.preventDefault();
+    if (submitting) return;
+    setError("");
+    if (!username.trim() || !password || (formState === 1 && !name.trim())) {
+      setError("Please fill in all required fields.");
+      return;
     }
+    setSubmitting(true);
 
     try {
       if (formState === 0) {
-        await handleLogin(username, password);
+        await handleLogin(username.trim(), password);
       }
       if (formState === 1) {
-        let result = await handleRegister(name, username, password);
+        let result = await handleRegister(name.trim(), username.trim(), password);
         setMessage(result);
         setOpen(true);
         setFormState(0);
@@ -50,11 +60,14 @@ export default function Authentication() {
         setError("");
       }
     } catch (err) {
-      console.log(err);
-      let message = err.response?.data?.message || "Something went wrong";
+      let message = err.response?.data?.message || "Cannot reach the server. Check that the backend is running and try again.";
       setError(message);
+    } finally {
+      setSubmitting(false);
     }
   };
+
+  if (getToken()) return <Navigate to="/home" replace />;
 
   return (
     <ThemeProvider theme={defaultTheme}>
@@ -67,12 +80,13 @@ export default function Authentication() {
             <LockOutlinedIcon fontSize="large" />
           </Avatar>
 
-          <h2 style={{ marginTop: "15px", color: "#333" }}>
+          <h2 style={{ marginTop: "15px", color: "var(--app-text)" }}>
             {formState === 0 ? "Welcome Back" : "Create Account"}
           </h2>
 
           <div className="auth-toggle-buttons">
             <Button
+              disabled={submitting}
               variant={formState === 0 ? "contained" : "outlined"}
               onClick={() => {
                 setFormState(0);
@@ -82,6 +96,7 @@ export default function Authentication() {
               Sign In
             </Button>
             <Button
+              disabled={submitting}
               variant={formState === 1 ? "contained" : "outlined"}
               onClick={() => {
                 setFormState(1);
@@ -92,13 +107,14 @@ export default function Authentication() {
             </Button>
           </div>
 
-          <Box component="form" noValidate>
+          <Box component="form" onSubmit={handleAuth}>
             {formState === 1 && (
               <TextField
                 margin="normal"
                 required
                 fullWidth
                 label="Full Name"
+                autoComplete="name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -109,6 +125,7 @@ export default function Authentication() {
               required
               fullWidth
               label="Username"
+              autoComplete="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
             />
@@ -119,43 +136,23 @@ export default function Authentication() {
               fullWidth
               label="Password"
               type="password"
+              autoComplete={formState === 0 ? 'current-password' : 'new-password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
 
-            {error && <p className="error-text">{error}</p>}
+            {error && <p className="error-text" role="alert">{error}</p>}
 
-            <Box
-              sx={{
-                width: "100%",
-                display: "flex",
-                justifyContent: "flex-start",
-                mt: 1,
-              }}
-            >
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    checked={rememberMe}
-                    onChange={(e) => setRememberMe(e.target.checked)}
-                    color="primary"
-                  />
-                }
-                label="Remember me"
-                sx={{
-                  color: "#555", 
-                  "& .MuiTypography-root": { fontSize: "0.9rem" }, 
-                }}
-              />
-            </Box>
+<p className="session-note">Stay signed in while this tab is open.</p>
 
             <Button
               fullWidth
               variant="contained"
               sx={{ mt: 3, mb: 1, py: 1.5, fontSize: "1rem" }}
-              onClick={handleAuth}
+              type="submit"
+              disabled={submitting}
             >
-              {formState === 0 ? "Login" : "Register"}
+              {submitting ? "Please wait..." : formState === 0 ? "Login" : "Register"}
             </Button>
           </Box>
         </Box>

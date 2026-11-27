@@ -1,732 +1,248 @@
-import React, { useEffect, useRef, useState } from "react";
-import io from "socket.io-client";
-import { Badge, IconButton, TextField } from "@mui/material";
-import { Button } from "@mui/material";
-import VideocamIcon from "@mui/icons-material/Videocam";
-import VideocamOffIcon from "@mui/icons-material/VideocamOff";
-import style from "../style/videoComponent.module.css";
-import CallEndIcon from "@mui/icons-material/CallEnd";
-import MicIcon from "@mui/icons-material/Mic";
-import MicOffIcon from "@mui/icons-material/MicOff";
-import ScreenShareIcon from "@mui/icons-material/ScreenShare";
-import StopScreenShareIcon from "@mui/icons-material/StopScreenShare";
-import ChatIcon from "@mui/icons-material/Chat";
-import server from "../environment";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from 'react';
+import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
+import io from 'socket.io-client';
+import { Mic, MicOff, Videocam, VideocamOff, ScreenShare, StopScreenShare, ChatBubbleOutline, PeopleOutline, PanToolOutlined, Close, Send, CallEnd, ContentCopy, ArrowBack } from '@mui/icons-material';
+import server from '../environment';
+import MeetingShell from '../components/MeetingShell';
+import { getToken } from '../utils/authStorage';
+import style from '../style/videoComponent.module.css';
 
-const server_url = server;
-
-var connections = {};
-
-const peerConfigConnections = {
-  iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
-};
+function CameraBubble({ stream, enabled, name, local }) {
+  const ref = useRef(null);
+  useEffect(() => { if (ref.current) ref.current.srcObject = stream || null; }, [stream]);
+  return <div className={style.cameraBubble} aria-label={name + ' camera preview'}>
+    <video ref={ref} autoPlay playsInline muted className={local ? style.mirror : ''} style={{ opacity: enabled && stream ? 1 : 0 }} />
+    {(!enabled || !stream) && <span>{name.slice(0, 2).toUpperCase()}<small>Camera off</small></span>}
+  </div>;
+}
+function Tile({ person, stream, cameraStream, local = false }) {
+  const ref = useRef(null);
+  useEffect(() => { if (ref.current) ref.current.srcObject = stream || null; }, [stream]);
+  return <article className={`${style.tile} ${person.screen ? style.presentation : ''}`}>
+    <video ref={ref} autoPlay playsInline muted={local} className={`${!person.video && !person.screen ? style.hiddenVideo : ''} ${local && !person.screen ? style.mirror : ''}`} />
+    {(!stream || (!person.video && !person.screen)) && <div className={style.placeholder}><span>{person.name.slice(0, 2).toUpperCase()}</span><p>{person.name}</p><small>{person.video ? 'Connecting video.' : 'Camera is off'}</small></div>}
+    {person.screen && <><div className={style.sharingLabel}>Presenting</div><CameraBubble stream={cameraStream} enabled={person.video} name={person.name} local={local} /></>}
+    <div className={style.tileFooter}><span>{person.name}{local ? ' (You)' : ''}</span><div>{person.hand && <PanToolOutlined className={style.hand} />}{person.audio ? <Mic /> : <MicOff className={style.muted} />}</div></div>
+  </article>;
+}
+function Control({ icon, label, onClick, active, disabled, badge }) {
+  return <button type="button" className={`${style.control} ${active ? style.active : ''}`} onClick={onClick} disabled={disabled} aria-label={label} aria-pressed={active}><span className={style.controlIcon}>{icon}{badge > 0 && <b>{badge}</b>}</span><span>{label}</span></button>;
+}
 
 export default function VideoMeetComponent() {
   const navigate = useNavigate();
-  var socketRef = useRef();
-  let socketIdRef = useRef();
-
-  let localVideoref = useRef();
-
-  let [videoAvailable, setVideoAvailable] = useState(true);
-
-  let [audioAvailable, setAudioAvailable] = useState(true);
-
-  let [video, setVideo] = useState([]);
-
-  let [audio, setAudio] = useState();
-
-  let [screen, setScreen] = useState();
-
-  let [showModal, setShowModal] = useState(true);
-
-  let [screenAvailable, setScreenAvailable] = useState();
-
-  let [messages, setMessages] = useState([]);
-
-  let [message, setMessage] = useState("");
-
-  let [newMessages, setNewMessages] = useState(3);
-
-  let [askForUsername, setAskForUsername] = useState(true);
-
-  let [username, setUsername] = useState("");
-
-  const videoRef = useRef([]);
-
-  let [videos, setVideos] = useState([]);
-
+  const { meetingId: room } = useParams();
+  const location = useLocation();
+  const ticket = location.state?.ticket;
+  const meetingCode = location.state?.code || '';
+  const meetingTitle = location.state?.title || 'Team meeting';
+  const meetingLink = `${window.location.origin}/join/${room}`;
+  const [copyNotice, setCopyNotice] = useState('');
+  const [name, setName] = useState('');
+  const [joined, setJoined] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('Connecting');
+  const [error, setError] = useState('');
+  const [media, setMedia] = useState({ audio: false, video: false, screen: false, hand: false });
+  const [localStream, setLocalStream] = useState(null);
+  const [cameraStream, setCameraStream] = useState(null);
+  const [participants, setParticipants] = useState([]);
+  const [streams, setStreams] = useState({});
+  const [messages, setMessages] = useState([]);
+  const [draft, setDraft] = useState('');
+  const [panel, setPanel] = useState(() => window.innerWidth > 760 ? 'chat' : null);
+  const [unread, setUnread] = useState(0);
+  const socket = useRef(null);
+  const peers = useRef(new Map());
+  const camera = useRef(null);
+  const display = useRef(null);
+  const mediaRef = useRef(media);
+  const panelRef = useRef(panel);
+  const chatEnd = useRef(null);
+  const mounted = useRef(true);
+  useEffect(() => { panelRef.current = panel; }, [panel]);
+  useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, panel]);
   useEffect(() => {
-    getPermissions();
+    mounted.current = true;
+    return () => { mounted.current = false; camera.current?.getTracks().forEach(t => t.stop()); display.current?.getTracks().forEach(t => t.stop()); };
   }, []);
 
-  let getDislayMedia = () => {
-    if (screen) {
-      if (navigator.mediaDevices.getDisplayMedia) {
-        navigator.mediaDevices
-          .getDisplayMedia({ video: true, audio: true })
-          .then(getDislayMediaSuccess)
-          .then((stream) => {})
-          .catch((e) => console.log(e));
-      }
-    }
-  };
-
-  const getPermissions = async () => {
-    try {
-      const videoPermission = await navigator.mediaDevices.getUserMedia({
-        video: true,
-        audio: true,
-      });
-      if (videoPermission) {
-        setVideoAvailable(true);
-
-        // console.log("Video permission granted");
-      } else {
-        setVideoAvailable(false);
-        // console.log("Video permission denied");
-      }
-
-      const audioPermission = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-      });
-      if (audioPermission) {
-        setAudioAvailable(true);
-        // console.log("Audio permission granted");
-      } else {
-        setAudioAvailable(false);
-        // console.log("Audio permission denied");
-      }
-
-      if (navigator.mediaDevices.getDisplayMedia) {
-        setScreenAvailable(true);
-      } else {
-        setScreenAvailable(false);
-      }
-
-      if (videoAvailable || audioAvailable) {
-        const userMediaStream = await navigator.mediaDevices.getUserMedia({
-          video: videoAvailable,
-          audio: audioAvailable,
-        });
-        if (userMediaStream) {
-          window.localStream = userMediaStream;
-          if (localVideoref.current) {
-            localVideoref.current.srcObject = userMediaStream;
-          }
-        }
-      }
-    } catch (error) {
-      console.log(error);
-    }
-  };
-
   useEffect(() => {
-    if (video !== undefined && audio !== undefined) {
-      getUserMedia();
-      console.log("SET STATE HAS ", video, audio);
+    if (!ticket || !joined) return;
+    const client = io(server);
+    socket.current = client;
+    const connections = peers.current;
+    function clearPeers() { connections.forEach(p => p.pc.close()); connections.clear(); setStreams({}); }
+    function outgoingTrack(channel) {
+      if (channel === 'camera') return display.current ? camera.current?.getVideoTracks()[0] : null;
+      if (channel === 'video' && display.current) return display.current.getVideoTracks()[0];
+      return camera.current?.getTracks().find(t => t.kind === channel);
     }
-  }, [video, audio]);
-
-  let getMedia = () => {
-    setVideo(videoAvailable);
-    setAudio(audioAvailable);
-    connectToSocketServer();
-  };
-
-  let getUserMediaSuccess = (stream) => {
-    try {
-      window.localStream.getTracks().forEach((track) => track.stop());
-    } catch (e) {
-      console.log(e);
+    function peer(id) {
+      if (connections.has(id)) return connections.get(id);
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+      const entry = { pc, pending: [] };
+      connections.set(id, entry);
+      pc.onicecandidate = e => { if (e.candidate) client.emit('signal', id, JSON.stringify({ ice: e.candidate })); };
+      pc.ontrack = e => {
+        const channel = pc.getTransceivers().indexOf(e.transceiver) === 2 ? 'camera' : 'main';
+        setStreams(previous => {
+          const participant = previous[id] || {};
+          const incoming = participant[channel] || new MediaStream();
+          if (!incoming.getTracks().some(t => t.id === e.track.id)) incoming.addTrack(e.track);
+          return { ...previous, [id]: { ...participant, [channel]: incoming } };
+        });
+      };
+      pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') setError('A participant connection failed. Leave and rejoin to retry.'); };
+      return entry;
     }
-
-    window.localStream = stream;
-    localVideoref.current.srcObject = stream;
-
-    for (let id in connections) {
-      if (id === socketIdRef.current) continue;
-
-      connections[id].addStream(window.localStream);
-
-      connections[id].createOffer().then((description) => {
-        console.log(description);
-        connections[id]
-          .setLocalDescription(description)
-          .then(() => {
-            socketRef.current.emit(
-              "signal",
-              id,
-              JSON.stringify({ sdp: connections[id].localDescription }),
-            );
-          })
-          .catch((e) => console.log(e));
-      });
-    }
-
-    stream.getTracks().forEach(
-      (track) =>
-        (track.onended = () => {
-          setVideo(false);
-          setAudio(false);
-
-          try {
-            let tracks = localVideoref.current.srcObject.getTracks();
-            tracks.forEach((track) => track.stop());
-          } catch (e) {
-            console.log(e);
-          }
-
-          let blackSilence = (...args) =>
-            new MediaStream([black(...args), silence()]);
-          window.localStream = blackSilence();
-          localVideoref.current.srcObject = window.localStream;
-
-          for (let id in connections) {
-            connections[id].addStream(window.localStream);
-
-            connections[id].createOffer().then((description) => {
-              connections[id]
-                .setLocalDescription(description)
-                .then(() => {
-                  socketRef.current.emit(
-                    "signal",
-                    id,
-                    JSON.stringify({ sdp: connections[id].localDescription }),
-                  );
-                })
-                .catch((e) => console.log(e));
-            });
-          }
-        }),
-    );
-  };
-
-  let getUserMedia = () => {
-    if ((video && videoAvailable) || (audio && audioAvailable)) {
-      navigator.mediaDevices
-        .getUserMedia({ video: video, audio: audio })
-        .then(getUserMediaSuccess)
-        .then((stream) => {})
-        .catch((e) => console.log(e));
-    } else {
+    client.on('connect', () => { clearPeers(); client.emit('join-call', room, { name, ...mediaRef.current, ticket, authToken: getToken() }); });
+    client.on('join-error', () => navigate(`/join/${room}`, { replace: true }));
+    client.on('history-error', setError);
+    client.on('connect_error', () => { setStatus('Reconnecting'); setError('Unable to reach the call server. Retrying automatically.'); });
+    client.on('disconnect', () => { setStatus('Reconnecting'); clearPeers(); setParticipants([]); });
+    client.on('user-joined', async (id, list) => {
+      setStatus('Connected'); setError(''); setParticipants(list);
       try {
-        let tracks = localVideoref.current.srcObject.getTracks();
-        tracks.forEach((track) => track.stop());
-      } catch (e) {}
-    }
-  };
-
-  let getDislayMediaSuccess = (stream) => {
-    console.log("HERE");
-    try {
-      window.localStream.getTracks().forEach((track) => track.stop());
-    } catch (e) {
-      console.log(e);
-    }
-
-    window.localStream = stream;
-    localVideoref.current.srcObject = stream;
-
-    for (let id in connections) {
-      if (id === socketIdRef.current) continue;
-
-      connections[id].addStream(window.localStream);
-
-      connections[id].createOffer().then((description) => {
-        connections[id]
-          .setLocalDescription(description)
-          .then(() => {
-            socketRef.current.emit(
-              "signal",
-              id,
-              JSON.stringify({ sdp: connections[id].localDescription }),
-            );
-          })
-          .catch((e) => console.log(e));
-      });
-    }
-
-    stream.getTracks().forEach(
-      (track) =>
-        (track.onended = () => {
-          setScreen(false);
-
-          try {
-            let tracks = localVideoref.current.srcObject.getTracks();
-            tracks.forEach((track) => track.stop());
-          } catch (e) {
-            console.log(e);
-          }
-
-          let blackSilence = (...args) =>
-            new MediaStream([black(...args), silence()]);
-          window.localStream = blackSilence();
-          localVideoref.current.srcObject = window.localStream;
-
-          getUserMedia();
-        }),
-    );
-  };
-
-  let gotMessageFromServer = (fromId, message) => {
-    var signal = JSON.parse(message);
-
-    if (fromId !== socketIdRef.current) {
-      if (signal.sdp) {
-        connections[fromId]
-          .setRemoteDescription(new RTCSessionDescription(signal.sdp))
-          .then(() => {
-            if (signal.sdp.type === "offer") {
-              connections[fromId]
-                .createAnswer()
-                .then((description) => {
-                  connections[fromId]
-                    .setLocalDescription(description)
-                    .then(() => {
-                      socketRef.current.emit(
-                        "signal",
-                        fromId,
-                        JSON.stringify({
-                          sdp: connections[fromId].localDescription,
-                        }),
-                      );
-                    })
-                    .catch((e) => console.log(e));
-                })
-                .catch((e) => console.log(e));
+        for (const p of list) {
+          if (p.id === client.id) continue;
+          const { pc } = peer(p.id);
+          if (id === client.id) {
+            for (const channel of ['audio', 'video', 'camera']) {
+              const kind = channel === 'audio' ? 'audio' : 'video';
+              const track = outgoingTrack(channel);
+              pc.addTransceiver(track || kind, { direction: 'sendrecv' });
             }
-          })
-          .catch((e) => console.log(e));
-      }
-
-      if (signal.ice) {
-        connections[fromId]
-          .addIceCandidate(new RTCIceCandidate(signal.ice))
-          .catch((e) => console.log(e));
-      }
-    }
-  };
-
-  let connectToSocketServer = () => {
-    socketRef.current = io.connect(server_url, { secure: false });
-
-    socketRef.current.on("signal", gotMessageFromServer);
-
-    socketRef.current.on("connect", () => {
-      socketRef.current.emit("join-call", window.location.href);
-      socketIdRef.current = socketRef.current.id;
-
-      socketRef.current.on("chat-message", addMessage);
-
-      socketRef.current.on("user-left", (id) => {
-        setVideos((videos) => videos.filter((video) => video.socketId !== id));
-      });
-
-      socketRef.current.on("user-joined", (id, clients) => {
-        clients.forEach((socketListId) => {
-          connections[socketListId] = new RTCPeerConnection(
-            peerConfigConnections,
-          );
-          //========================================== Wait for their ice candidate ========================
-          connections[socketListId].onicecandidate = function (event) {
-            if (event.candidate != null) {
-              socketRef.current.emit(
-                "signal",
-                socketListId,
-                JSON.stringify({ ice: event.candidate }),
-              );
-            }
-          };
-
-          //===================================== Wait for their video stream ==============================
-          connections[socketListId].onaddstream = (event) => {
-            console.log("BEFORE:", videoRef.current);
-            console.log("FINDING ID: ", socketListId);
-
-            let videoExists = videoRef.current.find(
-              (video) => video.socketId === socketListId,
-            );
-
-            if (videoExists) {
-              console.log("FOUND EXISTING");
-
-              //========================= Update the stream of the existing video =========================
-              setVideos((videos) => {
-                const updatedVideos = videos.map((video) =>
-                  video.socketId === socketListId
-                    ? { ...video, stream: event.stream }
-                    : video,
-                );
-                videoRef.current = updatedVideos;
-                return updatedVideos;
-              });
-            } else {
-              //============================== Create a new video =========================================
-              console.log("CREATING NEW");
-              let newVideo = {
-                socketId: socketListId,
-                stream: event.stream,
-                autoplay: true,
-                playsinline: true,
-              };
-
-              setVideos((videos) => {
-                const updatedVideos = [...videos, newVideo];
-                videoRef.current = updatedVideos;
-                return updatedVideos;
-              });
-            }
-          };
-
-          if (window.localStream !== undefined && window.localStream !== null) {
-            connections[socketListId].addStream(window.localStream);
-          } else {
-            let blackSilence = (...args) =>
-              new MediaStream([black(...args), silence()]);
-            window.localStream = blackSilence();
-            connections[socketListId].addStream(window.localStream);
-          }
-        });
-
-        if (id === socketIdRef.current) {
-          for (let id2 in connections) {
-            if (id2 === socketIdRef.current) continue;
-
-            try {
-              connections[id2].addStream(window.localStream);
-            } catch (e) {}
-
-            connections[id2].createOffer().then((description) => {
-              connections[id2]
-                .setLocalDescription(description)
-                .then(() => {
-                  socketRef.current.emit(
-                    "signal",
-                    id2,
-                    JSON.stringify({ sdp: connections[id2].localDescription }),
-                  );
-                })
-                .catch((e) => console.log(e));
-            });
+            await pc.setLocalDescription(await pc.createOffer());
+            client.emit('signal', p.id, JSON.stringify({ sdp: pc.localDescription }));
           }
         }
-      });
+      } catch { setError('Could not establish media. Please leave and rejoin.'); }
     });
-  };
-
-  let silence = () => {
-    let ctx = new AudioContext();
-    let oscillator = ctx.createOscillator();
-    let dst = oscillator.connect(ctx.createMediaStreamDestination());
-    oscillator.start();
-    ctx.resume();
-    return Object.assign(dst.stream.getAudioTracks()[0], { enabled: false });
-  };
-
-  let black = ({ width = 640, height = 480 } = {}) => {
-    let canvas = Object.assign(document.createElement("canvas"), {
-      width,
-      height,
+    client.on('signal', async (id, raw) => {
+      try {
+        const data = JSON.parse(raw);
+        const entry = peer(id);
+        if (data.sdp) {
+          await entry.pc.setRemoteDescription(data.sdp);
+          for (const candidate of entry.pending.splice(0)) await entry.pc.addIceCandidate(candidate);
+          if (data.sdp.type === 'offer') {
+            for (const [index, transceiver] of entry.pc.getTransceivers().entries()) {
+              const track = outgoingTrack(['audio', 'video', 'camera'][index]);
+              transceiver.direction = 'sendrecv';
+              await transceiver.sender.replaceTrack(track || null);
+            }
+            await entry.pc.setLocalDescription(await entry.pc.createAnswer());
+            client.emit('signal', id, JSON.stringify({ sdp: entry.pc.localDescription }));
+          }
+        }
+        if (data.ice) {
+          if (entry.pc.remoteDescription) await entry.pc.addIceCandidate(data.ice);
+          else entry.pending.push(data.ice);
+        }
+      } catch { setError('Media connection interrupted. Please rejoin if video does not recover.'); }
     });
-    canvas.getContext("2d").fillRect(0, 0, width, height);
-    let stream = canvas.captureStream();
-    return Object.assign(stream.getVideoTracks()[0], { enabled: false });
-  };
-
-  let handleVideo = () => {
-    setVideo((prev) => {
-      const newState = !prev;
-      if (window.localStream) {
-        window.localStream.getVideoTracks().forEach((track) => {
-          track.enabled = newState;
-        });
-      }
-      return newState;
+    client.on('media-disabled', ({ kind }) => {
+      if (!['audio', 'video'].includes(kind)) return;
+      camera.current?.getTracks().filter(track => track.kind === kind).forEach(track => { track.enabled = false; });
+      mediaRef.current = { ...mediaRef.current, [kind]: false };
+      setMedia(mediaRef.current);
+      setError(kind === 'audio' ? 'The host muted your microphone. You can unmute when ready.' : 'The host turned off your camera. You can turn it on when ready.');
     });
-  };
+    client.on('participants', setParticipants);
+    client.on('user-left', (id, list) => { connections.get(id)?.pc.close(); connections.delete(id); setParticipants(list); setStreams(previous => { const next = { ...previous }; delete next[id]; return next; }); });
+    client.on('chat-history', setMessages);
+    client.on('chat-message', message => { setMessages(previous => [...previous.slice(-99), message]); if (message.senderId !== client.id && panelRef.current !== 'chat') setUnread(n => n + 1); });
+    return () => { client.disconnect(); connections.forEach(p => p.pc.close()); connections.clear(); };
+  }, [joined, name, room, ticket, navigate]);
 
-  let handleAudio = () => {
-    setAudio(!audio);
-    getUserMedia();
-  };
-
-  useEffect(() => {
-    if (screen !== undefined) {
-      getDislayMedia();
-    }
-  }, [screen]);
-
-  let handleScreenShare = () => {
-    if (!screen) {
-      if (navigator.mediaDevices.getDisplayMedia) {
-        navigator.mediaDevices
-          .getDisplayMedia({ video: true })
-          .then(getDislayMediaSuccess)
-          .then(() => setScreen(true))
-          .catch((e) => console.log("Screen Share Error: ", e));
-      }
-    } else {
-      setScreen(false);
-
-      if (window.localStream) {
-        window.localStream.getTracks().forEach((track) => track.stop());
-      }
-      getUserMedia();
-    }
-  };
-
-  let handleEndCall = () => {
+  function updateMedia(change) {
+    const next = { ...mediaRef.current, ...change };
+    mediaRef.current = next; setMedia(next); socket.current?.emit('participant-state', change);
+  }
+  async function enableDevices() {
+    if (!navigator.mediaDevices?.getUserMedia) { setError('Camera access requires localhost or HTTPS. Both camera and microphone are required to join.'); return; }
+    setBusy(true); setError('');
+    let stream;
     try {
-      let tracks = localVideoref.current.srcObject.getTracks();
-      tracks.forEach((track) => track.stop());
-    } catch (e) {
-      console.log(e);
-    }
-    navigate("/home");
-  };
+      try { stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true }); }
+      catch { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+      if (!mounted.current) { stream.getTracks().forEach(t => t.stop()); return; }
+      camera.current?.getTracks().forEach(t => t.stop()); camera.current = stream; setCameraStream(stream); setLocalStream(stream);
+      for (const track of stream.getTracks()) track.onended = () => {
+        if (camera.current === stream) updateMedia({ [track.kind]: false });
+      };
+      updateMedia({ audio: !!stream.getAudioTracks().length, video: !!stream.getVideoTracks().length });
+      if (!stream.getVideoTracks().length) setError('Camera unavailable. Enable both camera and microphone to join.');
+    } catch { setError('Camera or microphone unavailable. Allow both devices in your browser, then try again.'); }
+    finally { if (mounted.current) setBusy(false); }
+  }
+  function toggle(kind) {
+    const tracks = camera.current?.getTracks().filter(t => t.kind === kind) || [];
+    if (!tracks.length) { setError('This device is unavailable. Leave and enable camera/mic in the lobby to retry.'); return; }
+    const enabled = !mediaRef.current[kind]; tracks.forEach(t => { t.enabled = enabled; }); updateMedia({ [kind]: enabled });
+  }
+  async function replaceVideo(track, presenterCamera = null) {
+    await Promise.all([...peers.current.values()].flatMap(({ pc }) => [
+      pc.getTransceivers()[1]?.sender.replaceTrack(track || null),
+      pc.getTransceivers()[2]?.sender.replaceTrack(presenterCamera),
+    ]));
+  }
+  async function stopShare() {
+    const current = display.current; display.current = null;
+    current?.getTracks().forEach(t => { t.onended = null; t.stop(); });
+    try { await replaceVideo(camera.current?.getVideoTracks()[0]); } catch { setError('Could not restore camera. Please rejoin.'); }
+    setLocalStream(camera.current); updateMedia({ screen: false });
+  }
+  async function share() {
+    if (display.current) { await stopShare(); return; }
+    setBusy(true);
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      if (!mounted.current) { stream.getTracks().forEach(t => t.stop()); return; }
+      display.current = stream; await replaceVideo(stream.getVideoTracks()[0], camera.current?.getVideoTracks()[0] || null); setLocalStream(stream); updateMedia({ screen: true });
+      stream.getVideoTracks()[0].onended = stopShare;
+    } catch (e) { if (display.current) await stopShare(); if (e.name !== 'NotAllowedError') setError('Screen sharing could not start. Please try again.'); }
+    finally { setBusy(false); }
+  }
+  async function copyInvite(value, label) {
+    try { await navigator.clipboard.writeText(value); setCopyNotice(`${label} copied`); }
+    catch { setCopyNotice('Select the text below and copy it manually.'); }
+  }
+  function leave() { socket.current?.disconnect(); camera.current?.getTracks().forEach(t => t.stop()); display.current?.getTracks().forEach(t => t.stop()); navigate('/home'); }
+  function openPanel(value) { setPanel(panel === value ? null : value); if (value === 'chat') setUnread(0); }
+  function send(e) { e.preventDefault(); if (!draft.trim() || !socket.current?.connected) return; socket.current.emit('chat-message', draft.trim()); setDraft(''); }
+  const devicesReady = media.audio && media.video && ['audio', 'video'].every(kind => cameraStream?.getTracks().some(t => t.kind === kind && t.enabled && t.readyState === 'live'));
+  function moderate(targetId, kind) {
+    socket.current?.timeout(5000).emit('moderate-participant', { targetId, kind }, (error, result) => {
+      if (error || !result?.ok) setError(result?.message || 'Could not update participant. Please retry.');
+    });
+  }
+  const ownProfile = participants.find(p => p.id === socket.current?.id);
+  const self = { isHost: !!ownProfile?.isHost, name: name || 'You', ...media };
+  const others = participants.filter(p => p.id !== socket.current?.id);
+  const people = [{ ...self, id: 'self' }, ...others];
+  const participantList = <div className={style.people}>{people.map((p, i) => <div className={style.person} key={p.id}><span className={style.avatar}>{p.name.slice(0, 2).toUpperCase()}</span><span>{p.name}{i === 0 ? ' (You)' : ''}{p.isHost && <small className={style.hostBadge}>Host</small>}</span>{self.isHost && i !== 0 && <div className={style.hostControls}><button aria-label={'Mute ' + p.name} title={'Mute ' + p.name} disabled={!p.audio} onClick={() => moderate(p.id, 'audio')}><MicOff /></button><button aria-label={'Turn off camera for ' + p.name} title={'Turn off camera for ' + p.name} disabled={!p.video} onClick={() => moderate(p.id, 'video')}><VideocamOff /></button></div>}{p.hand ? <PanToolOutlined className={style.hand} /> : !p.audio ? <MicOff /> : <Mic />}</div>)}</div>;
 
-  let openChat = () => {
-    setModal(true);
-    setNewMessages(0);
-  };
-  let closeChat = () => {
-    setModal(false);
-  };
-  let handleMessage = (e) => {
-    setMessage(e.target.value);
-  };
+  if (!ticket) return <Navigate to={`/join/${room}`} replace />;
+  if (!joined) return <MeetingShell><div className={style.lobby}><div className={style.lobbyCard}><button type="button" className={style.backButton} onClick={() => navigate(window.history.state?.idx > 0 ? -1 : '/home')}><ArrowBack /> Back</button><h1>Ready to join?</h1><p className={style.lobbyTitle}>{meetingTitle}</p><Tile person={self} stream={localStream} cameraStream={cameraStream} local /><button className={style.deviceButton} disabled={busy} onClick={enableDevices}>{busy ? 'Checking devices.' : 'Enable camera & microphone'}</button>{error && <p role="alert" className={style.error}>{error}</p>}<form onSubmit={e => { e.preventDefault(); if (!devicesReady) { setError('Enable both camera and microphone before joining.'); return; } if (name.trim()) { setName(name.trim()); setJoined(true); } }}><label htmlFor="display-name">Your name</label><input id="display-name" value={name} onChange={e => setName(e.target.value)} maxLength={40} placeholder="Enter your name" required /><button className={style.joinButton} disabled={busy || !name.trim() || !devicesReady}>Join meeting</button></form><small>Camera and microphone must be on to join. You can turn them off during the call.</small></div></div></MeetingShell>;
 
-  const addMessage = (data, sender, socketIdSender) => {
-    setMessages((prevMessages) => [
-      ...prevMessages,
-      { sender: sender, data: data },
-    ]);
-    if (socketIdSender !== socketIdRef.current) {
-      setNewMessages((prevNewMessages) => prevNewMessages + 1);
-    }
-  };
-
-  let sendMessage = () => {
-    console.log(socketRef.current);
-    socketRef.current.emit("chat-message", message, username);
-    setMessage("");
-  };
-
-  let connect = () => {
-    setAskForUsername(false);
-    getMedia();
-  };
-  const clearChat = () => setMessages([]);
-
-  return (
-    <div className={style.bodyColorComponent}>
-      {askForUsername === true ? (
-        <div className="lobby-glass-card">
-          <h2
-            style={{
-              backgroundColor: "#bf6600",
-              height: "3rem",
-              textAlign: "center",
-              padding: "0.5rem",
-              fontSize: "1.5rem",
-            }}
-          >
-            Enter to Lobby
-          </h2>
-
-          <div
-            className="lobby-video-preview"
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <video
-              style={{
-                width: "30%",
-                minHeight: "150px",
-                margin: "5rem 0  5rem 0",
-                borderRadius: "20px",
-              }}
-              ref={localVideoref}
-              autoPlay
-              muted
-            ></video>
-          </div>
-
-          <TextField
-            fullWidth
-            label="Enter Your Username"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            variant="outlined"
-            sx={{
-              mb: 3,
-              "&:hover": {
-                backgroundColor: "#b36200",
-              },
-              border: "none",
-              textTransform: "none",
-              "& .MuiOutlinedInput-root": {
-                color: "black",
-                background: "#d97500",
-                "& input": {
-                  fontSize: "1.5rem",
-                  textAlign: "center",
-                },
-                "& fieldset": { borderColor: "#000000" },
-                "&:hover fieldset": { borderColor: "#d97500" },
-              },
-              "& .MuiInputLabel-root": {
-                color: "#000000",
-                fontSize: "1.5rem",
-                width: "100%",
-                textAlign: "center",
-                left: 0,
-
-                right: 0,
-                transformOrigin: "center",
-              },
-              "& .MuiInputLabel-shrink": {
-                transform: "translate(0, -40px) scale(0.75)",
-                fontWeight: "bold",
-              },
-            }}
-          />
-
-          <Button
-            fullWidth
-            variant="contained"
-            onClick={connect}
-            sx={{
-              py: 1.8,
-              textTransform: "none",
-              fontSize: "1.3rem",
-              fontWeight: "bold",
-              backgroundColor: "#d97500",
-              color: "black",
-              "&:hover": { backgroundColor: "#d97500" },
-            }}
-          >
-            Connect
-          </Button>
-        </div>
-      ) : (
-        <div className={style.meetVideoContainer}>
-          {showModal ? (
-            <div className={style.chatContainer}>
-              <div className={style.chatRoom}>
-                <h1>Chat</h1>
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    padding: "10px",
-                    borderBottom: "1px solid #eee",
-                  }}
-                >
-                  <h1 style={{ margin: 0, fontSize: "1.2rem" }}></h1>
-                  <Button size="small" onClick={clearChat} color="secondary">
-                    Clear
-                  </Button>
-                </div>
-                <div className={style.chattingDisplay}>
-                  {messages.length !== 0 ? (
-                    messages.map((item, index) => (
-                      <div style={{ marginBottom: "20px" }} key={index}>
-                        <p style={{ fontWeight: "bold", margin: 0 }}>
-                          {item.sender}
-                        </p>
-                        <p style={{ margin: 0 }}>{item.data}</p>
-                      </div>
-                    ))
-                  ) : (
-                    <p>No Messages Yet!!</p>
-                  )}
-                </div>
-                <div className={style.chatMessages}>
-                  <TextField
-                    fullWidth
-                    value={message}
-                    onChange={(e) => setMessage(e.target.value)}
-                    className={style.chatBox}
-                    id="outlined-basic"
-                    label="Type message..."
-                    variant="outlined"
-                    size="medium" 
-                  />
-                  <Button
-                    className={style.btn}
-                    onClick={sendMessage}
-                    variant="contained"
-                    color="primary"
-                  >
-                    Send
-                  </Button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <> </>
-          )}
-
-          <div className={style.buttonContainers}>
-            <IconButton onClick={handleVideo} style={{ color: "white" }}>
-              {video === true ? <VideocamIcon /> : <VideocamOffIcon />}
-            </IconButton>
-
-            <IconButton style={{ color: "red" }} onClick={handleEndCall}>
-              <CallEndIcon />
-            </IconButton>
-
-            <IconButton style={{ color: "white" }} onClick={handleAudio}>
-              {audio === true ? <MicIcon /> : <MicOffIcon />}
-            </IconButton>
-
-            <IconButton style={{ color: "white" }} onClick={handleScreenShare}>
-              {screenAvailable === true ? (
-                <ScreenShareIcon />
-              ) : (
-                <StopScreenShareIcon />
-              )}
-            </IconButton>
-
-            <Badge badgeContent={newMessages} max={999} color="secondary">
-              <IconButton
-                style={{ color: "white" }}
-                onClick={() => setShowModal(!showModal)}
-              >
-                <ChatIcon />
-              </IconButton>
-            </Badge>
-          </div>
-          <video
-            className={style.meetUserVideo}
-            ref={localVideoref}
-            autoPlay
-            muted
-          ></video>
-          <div className={style.conferenceView}>
-            {videos.map((video) => (
-              <div className={style.conferenceView} key={video.socketId}>
-                <video
-                  data-socket={video.socketId}
-                  ref={(ref) => {
-                    if (ref && video.stream) {
-                      ref.srcObject = video.stream;
-                    }
-                  }}
-                  autoPlay
-                ></video>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  );
+  return <main className={`${style.meeting} ${panel ? style.withPanel : ''}`}>
+    <section className={style.mainArea}>
+      <header className={style.header}><h1>{meetingTitle}</h1></header>
+      {error && <div className={style.error} role="alert">{error}<button onClick={() => setError('')} aria-label="Dismiss error"><Close /></button></div>}
+      <div className={`${style.grid} ${people.length === 1 ? style.solo : ''} ${people.length > 4 ? style.largeGrid : ''}`}><Tile person={self} stream={localStream} cameraStream={cameraStream} local />{others.map(p => <Tile key={p.id} person={p} stream={streams[p.id]?.main} cameraStream={streams[p.id]?.camera} />)}</div>
+      <footer className={style.footer}><div className={style.toolbar}>
+        <Control icon={media.audio ? <Mic /> : <MicOff />} label={media.audio ? 'Mute' : 'Unmute'} onClick={() => toggle('audio')} />
+        <Control icon={media.video ? <Videocam /> : <VideocamOff />} label="Camera" active={media.video} onClick={() => toggle('video')} />
+        <Control icon={<PeopleOutline />} label="Participants" badge={people.length} active={panel === 'participants'} onClick={() => openPanel('participants')} />
+        <Control icon={<ChatBubbleOutline />} label="Chat" badge={unread} active={panel === 'chat'} onClick={() => openPanel('chat')} />
+        <Control icon={media.screen ? <StopScreenShare /> : <ScreenShare />} label={media.screen ? 'Stop share' : 'Share screen'} active={media.screen} onClick={share} disabled={busy || !navigator.mediaDevices?.getDisplayMedia || status !== 'Connected'} />
+        <Control icon={<PanToolOutlined />} label={media.hand ? 'Lower hand' : 'Raise hand'} active={media.hand} onClick={() => updateMedia({ hand: !media.hand })} />
+      </div><button className={style.leave} onClick={leave}><CallEnd /> Leave</button></footer>
+    </section>
+    {panel && <aside className={style.sidebar}><div className={style.sidebarHeader}><h2>Meeting details</h2><button aria-label="Close meeting details" onClick={() => setPanel(null)}><Close /></button></div><div className={style.tabs}><button className={panel === 'chat' ? style.selected : ''} onClick={() => { setPanel('chat'); setUnread(0); }}>Chat</button><button className={panel === 'participants' ? style.selected : ''} onClick={() => setPanel('participants')}>Participants <span>{people.length}</span></button></div>
+      {panel === 'chat' ? <><div className={style.messages} role="log" aria-label="Meeting chat">{messages.length ? messages.map(m => <div className={style.message} key={m.id}><span className={style.avatar}>{m.sender.slice(0, 2).toUpperCase()}</span><div><div className={style.messageMeta}><strong>{m.sender}</strong><time>{new Date(m.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time></div><p>{m.data}</p></div></div>) : <div className={style.empty}><ChatBubbleOutline /><p>Start the conversation</p><small>Messages are visible to everyone in this meeting.</small></div>}<div ref={chatEnd} /></div><form className={style.composer} onSubmit={send}><input aria-label="Message everyone" placeholder="Message everyone." value={draft} onChange={e => setDraft(e.target.value)} maxLength={2000} /><button aria-label="Send message" disabled={!draft.trim() || status !== 'Connected'}><Send /></button></form><div className={style.participantsSection}><h3>Participants <span>{people.length}</span></h3>{participantList}</div></> : <div className={style.fullParticipants}>{participantList}<section className={style.invitePanel}><h3>Invite someone</h3><label htmlFor="call-invite-link">Meeting link</label><div className={style.inviteField}><input id="call-invite-link" value={meetingLink} readOnly /><button aria-label="Copy meeting link" onClick={() => copyInvite(meetingLink, 'Link')}><ContentCopy /></button></div>{meetingCode && <><label htmlFor="call-invite-code">Meeting code</label><div className={style.inviteField}><input id="call-invite-code" value={meetingCode} readOnly /><button aria-label="Copy meeting code" onClick={() => copyInvite(meetingCode, 'Code')}><ContentCopy /></button></div><button className={style.deviceButton} onClick={() => copyInvite(meetingLink + '\nMeeting code: ' + meetingCode, 'Invitation')}>Copy invitation</button></>}<p>Share the link and code. Guests enter the code to join.</p><span role="status">{copyNotice}</span></section></div>}
+    </aside>}
+  </main>;
 }

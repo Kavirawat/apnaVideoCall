@@ -209,3 +209,9 @@
     margin-bottom: 20px;
   }
 }
+/* Keep the original landing composition and use its orange/purple palette across pages. */
+.landingPageContainer { font-family:'Segoe UI',Arial,sans-serif; }
+.landingPageContainer .navlist a { color:inherit; text-decoration:none; }
+.landingPageContainer .navlist button { border:0; background:none; color:inherit; font:inherit; cursor:pointer; }
+.landingPageContainer .navlist a:focus-visible,.landingPageContainer .navlist button:focus-visible { outline:2px solid #d97500; outline-offset:5px; }
+.landingPageContainer { background:var(--app-bg); font-family:var(--app-font); color:var(--app-text); }
